@@ -43,14 +43,17 @@ class FakeElement:
 
 
 class FakeDriver:
-    def __init__(self, url="https://www.google.com/maps/place/x", tabs=(), cards=0):
+    def __init__(self, url="https://www.google.com/maps/place/x", tabs=(), cards=0, buttons=()):
         self.current_url = url
         self._tabs = list(tabs)
         self._cards = cards
+        self._buttons = list(buttons)
 
     def find_elements(self, by, query):
         if query == '[role="tab"]':
             return self._tabs
+        if query == 'div[role="main"] button':
+            return self._buttons
         if query == "div[data-review-id]":
             return [object()] * self._cards
         return []
@@ -138,3 +141,37 @@ class TestSortButton:
     def test_place_name_does_not_count(self, scraper):
         scraper._place_name = "Sunset Beach Resort"
         assert not scraper._is_sort_button(FakeElement(aria="Share Sunset Beach Resort"))
+
+
+def dropdown(text):
+    return FakeElement(text=text, aria=text, popup="true", expanded="false", jsaction="pane.wfvdle83")
+
+
+class TestHotelDropdowns:
+    """Hotel pages: a review-source dropdown ("Google") comes before the order dropdown ("Most relevant")."""
+
+    def test_source_dropdown_alone_passes_the_generic_rule(self, scraper):
+        assert scraper._is_sort_button(dropdown("Google"))
+
+    def test_order_dropdown_preferred_over_source(self, scraper):
+        source, order = dropdown("Google"), dropdown("Most relevant")
+        driver = FakeDriver(buttons=[source, order])
+        assert scraper._prefer_order_dropdown(driver, source) is order
+
+    def test_chosen_order_dropdown_kept(self, scraper):
+        order = dropdown("Newest")
+        assert scraper._prefer_order_dropdown(FakeDriver(buttons=[dropdown("Google"), order]), order) is order
+
+    def test_sort_chip_kept(self, scraper):
+        chip = FakeElement(text="Sort", aria="Sort reviews")
+        assert scraper._prefer_order_dropdown(FakeDriver(buttons=[dropdown("Most relevant")]), chip) is chip
+
+    def test_single_unlisted_dropdown_kept(self, scraper):
+        """The Thai UI's order label is not in SORT_OPTIONS: with nothing better, the chosen one stays."""
+        thai = dropdown("เกี่ยวข้องที่สุด")
+        assert scraper._prefer_order_dropdown(FakeDriver(buttons=[thai]), thai) is thai
+
+    @pytest.mark.parametrize("text, ok", [("Most relevant", True), ("newest", True), (" Highest rating ", True),
+                                          ("Google", False), ("", False), ("Tripadvisor", False)])
+    def test_names_sort_order(self, scraper, text, ok):
+        assert scraper._names_sort_order(text) is ok

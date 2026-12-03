@@ -1080,6 +1080,33 @@ class GoogleReviewsScraper:
                 and bool((element.text or "").strip())
                 and "legaldisclosure" not in (element.get_attribute("jsaction") or ""))
 
+    @staticmethod
+    def _names_sort_order(text: str) -> bool:
+        """True if a dropdown's text is a sort order ("Most relevant", "Newest", ...), in any listed language."""
+        t = (text or "").strip().lower()
+        return bool(t) and any(t == o.lower() for opts in SORT_OPTIONS.values() for o in opts)
+
+    def _prefer_order_dropdown(self, driver: Chrome, chosen: WebElement) -> WebElement:
+        """Hotel pages show two dropdowns above the reviews: the review source ("Google") and the order ("Most
+        relevant"). Both pass _is_sort_button(), and the source one comes first: opening it finds no "Newest" and
+        the sort fails (Lilac Hotel and Shivaji Military Hotel, every run until 2026-12-03). When the chosen
+        button neither names sorting nor shows an order, take a dropdown in the panel that shows an order."""
+        label = f"{chosen.text or ''} {chosen.get_attribute('aria-label') or ''}".lower()
+        if self._names_sort_order(chosen.text) or _text_contains_any(label, SORT_WORDS):
+            return chosen
+        try:
+            for button in driver.find_elements(By.CSS_SELECTOR, 'div[role="main"] button'):
+                try:
+                    if self._names_sort_order(button.text) and self._is_sort_button(button):
+                        log.info(f"Taking the dropdown that shows the order ({button.text!r}), "
+                                 f"not {chosen.text!r}")
+                        return button
+                except Exception:
+                    continue
+        except Exception as e:
+            log.debug(f"Error looking for the order dropdown: {e}")
+        return chosen
+
     def set_sort(self, driver: Chrome, method: str):
         """
         Set the sorting method for reviews with enhanced detection for the latest Google Maps UI.
@@ -1151,6 +1178,9 @@ class GoogleReviewsScraper:
                             continue
                 except Exception as e:
                     log.debug(f"Error in sort button label scan: {e}")
+
+            if sort_button:
+                sort_button = self._prefer_order_dropdown(driver, sort_button)
 
             # Final check - do we have a sort button?
             if not sort_button:
